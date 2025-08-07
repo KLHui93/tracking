@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>功课追踪系统</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        success: '#10B981',
+                        warning: '#F59E0B',
+                        danger: '#EF4444',
+                        primary: '#3B82F6',
+                    },
+                }
+            }
+        }
+    </script>
+    <style type="text/tailwindcss">
+        @layer utilities {
+            .status-cell {
+                @apply cursor-pointer transition-all duration-200 rounded px-3 py-1;
+            }
+            .delete-btn {
+                @apply text-danger hover:bg-danger/10 p-2 rounded-full transition-all cursor-pointer;
+            }
+            .reset-btn {
+                @apply text-warning hover:bg-warning/10 p-2 rounded transition-all cursor-pointer;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 p-4">
+    <div class="max-w-6xl mx-auto">
+        <h1 class="text-2xl font-bold mb-6 flex items-center">
+            <i class="fa fa-book text-primary mr-2"></i>功课追踪系统
+        </h1>
+
+        <!-- 控制区 -->
+        <div class="bg-white p-4 rounded-lg shadow mb-6">
+            <div class="flex flex-col md:flex-row gap-4">
+                <!-- 添加学生 -->
+                <div class="flex-1 flex gap-2">
+                    <input type="text" id="studentInput" placeholder="学生姓名" 
+                        class="flex-1 border border-gray-300 rounded px-3 py-2">
+                    <button onclick="addStudent()" class="bg-primary text-white px-4 py-2 rounded">
+                        添加学生
+                    </button>
+                </div>
+                
+                <!-- 导入学生 -->
+                <div class="flex-1 flex gap-2">
+                    <label for="importExcel" class="flex-1 border border-gray-300 rounded px-3 py-2 flex items-center justify-center cursor-pointer">
+                        <i class="fa fa-upload mr-2"></i>导入Excel
+                        <input type="file" id="importExcel" accept=".xlsx,.xls" class="hidden">
+                    </label>
+                    <button onclick="resetStudents()" class="reset-btn">
+                        <i class="fa fa-refresh mr-1"></i>重置名单
+                    </button>
+                </div>
+                
+                <!-- 添加功课 -->
+                <div class="flex-1 flex gap-2">
+                    <input type="text" id="homeworkInput" placeholder="功课名称" 
+                        class="flex-1 border border-gray-300 rounded px-3 py-2">
+                    <button onclick="addHomework()" class="bg-primary text-white px-4 py-2 rounded">
+                        添加功课
+                    </button>
+                </div>
+                
+                <!-- 重置功能 -->
+                <div class="flex gap-2">
+                    <button onclick="resetHomeworks()" class="reset-btn">
+                        <i class="fa fa-refresh mr-1"></i>重置功课
+                    </button>
+                    <button onclick="resetAllData()" class="bg-danger text-white px-4 py-2 rounded">
+                        <i class="fa fa-trash mr-1"></i>重置全部
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 表格 -->
+        <div class="bg-white rounded-lg shadow overflow-hidden mb-6">
+            <table class="min-w-full">
+                <thead>
+                    <tr class="bg-gray-50">
+                        <th class="px-4 py-3 text-left">序号</th>
+                        <th class="px-4 py-3 text-left">学生姓名</th>
+                        <!-- 功课列动态生成 -->
+                    </tr>
+                </thead>
+                <tbody id="tableBody">
+                    <tr>
+                        <td colspan="2" class="px-4 py-8 text-center text-gray-500">
+                            请添加学生和功课
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- 统计 -->
+        <div class="grid grid-cols-3 gap-4">
+            <div class="bg-white p-4 rounded shadow border-l-4 border-success">
+                <p class="text-sm text-gray-500">已完成</p>
+                <p id="completedCount" class="text-2xl font-bold text-success">0</p>
+            </div>
+            <div class="bg-white p-4 rounded shadow border-l-4 border-warning">
+                <p class="text-sm text-gray-500">需订正</p>
+                <p id="revisionCount" class="text-2xl font-bold text-warning">0</p>
+            </div>
+            <div class="bg-white p-4 rounded shadow border-l-4 border-danger">
+                <p class="text-sm text-gray-500">未交</p>
+                <p id="missingCount" class="text-2xl font-bold text-danger">0</p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 数据存储
+        let students = [];
+        let homeworks = [];
+        let status = {}; // status[homeworkId][studentId] = 'completed'|'revision'|'missing'
+        
+        // 初始化
+        function init() {
+            // 从本地存储加载数据
+            const savedStudents = localStorage.getItem('students');
+            const savedHomeworks = localStorage.getItem('homeworks');
+            const savedStatus = localStorage.getItem('status');
+            
+            if (savedStudents) students = JSON.parse(savedStudents);
+            if (savedHomeworks) homeworks = JSON.parse(savedHomeworks);
+            if (savedStatus) status = JSON.parse(savedStatus);
+            
+            // 绑定Excel导入事件
+            document.getElementById('importExcel').addEventListener('change', handleExcelImport);
+            
+            // 渲染表格和统计
+            renderTable();
+            updateStats();
+        }
+        
+        // 保存数据到本地存储
+        function saveData() {
+            localStorage.setItem('students', JSON.stringify(students));
+            localStorage.setItem('homeworks', JSON.stringify(homeworks));
+            localStorage.setItem('status', JSON.stringify(status));
+            updateStats();
+        }
+        
+        // 添加学生
+        function addStudent() {
+            const input = document.getElementById('studentInput');
+            const name = input.value.trim();
+            
+            if (!name) {
+                alert('请输入学生姓名');
+                return;
+            }
+            
+            // 检查重复
+            if (students.some(s => s.name === name)) {
+                alert('该学生已存在');
+                return;
+            }
+            
+            const student = {
+                id: Date.now().toString(),
+                name: name
+            };
+            
+            students.push(student);
+            
+            // 初始化该学生的所有功课状态
+            homeworks.forEach(hw => {
+                if (!status[hw.id]) status[hw.id] = {};
+                status[hw.id][student.id] = 'missing';
+            });
+            
+            input.value = '';
+            saveData();
+            renderTable();
+        }
+        
+        // 添加功课
+        function addHomework() {
+            const input = document.getElementById('homeworkInput');
+            const name = input.value.trim();
+            
+            if (!name) {
+                alert('请输入功课名称');
+                return;
+            }
+            
+            // 检查重复
+            if (homeworks.some(h => h.name === name)) {
+                alert('该功课已存在');
+                return;
+            }
+            
+            const homework = {
+                id: Date.now().toString(),
+                name: name
+            };
+            
+            homeworks.push(homework);
+            
+            // 初始化所有学生的该功课状态
+            status[homework.id] = {};
+            students.forEach(s => {
+                status[homework.id][s.id] = 'missing';
+            });
+            
+            input.value = '';
+            saveData();
+            renderTable();
+        }
+        
+        // 删除学生
+        function deleteStudent(studentId) {
+            const student = students.find(s => s.id === studentId);
+            if (!student) return;
+            
+            if (!confirm(`确定要删除学生"${student.name}"吗？`)) return;
+            
+            // 从学生列表中删除
+            students = students.filter(s => s.id !== studentId);
+            
+            // 删除该学生的所有状态记录
+            homeworks.forEach(hw => {
+                if (status[hw.id] && status[hw.id][studentId]) {
+                    delete status[hw.id][studentId];
+                }
+            });
+            
+            saveData();
+            renderTable();
+        }
+        
+        // 删除功课
+        function deleteHomework(homeworkId) {
+            const homework = homeworks.find(h => h.id === homeworkId);
+            if (!homework) return;
+            
+            if (!confirm(`确定要删除功课"${homework.name}"吗？`)) return;
+            
+            // 从功课列表中删除
+            homeworks = homeworks.filter(h => h.id !== homeworkId);
+            
+            // 删除该功课的所有状态记录
+            if (status[homeworkId]) {
+                delete status[homeworkId];
+            }
+            
+            saveData();
+            renderTable();
+        }
+        
+        // 更新状态
+        function updateStatus(homeworkId, studentId) {
+            const current = status[homeworkId][studentId] || 'missing';
+            
+            // 循环切换状态
+            const statuses = ['missing', 'completed', 'revision'];
+            const currentIndex = statuses.indexOf(current);
+            const nextIndex = (currentIndex + 1) % statuses.length;
+            
+            status[homeworkId][studentId] = statuses[nextIndex];
+            saveData();
+            renderTable();
+        }
+        
+        // 处理Excel导入
+        function handleExcelImport(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const data = new Uint8Array(e.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const firstSheetName = workbook.SheetNames[0];
+                    const worksheet = workbook.Sheets[firstSheetName];
+                    const jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+                    
+                    let addedCount = 0;
+                    // 跳过标题行，从第二行开始导入
+                    for (let i = 0; i < jsonData.length; i++) {
+                        const row = jsonData[i];
+                        if (row && row[0]) {
+                            const name = String(row[0]).trim();
+                            if (name && !students.some(s => s.name === name)) {
+                                const student = {
+                                    id: Date.now().toString() + i,
+                                    name: name
+                                };
+                                students.push(student);
+                                
+                                // 初始化该学生的所有功课状态
+                                homeworks.forEach(hw => {
+                                    if (!status[hw.id]) status[hw.id] = {};
+                                    status[hw.id][student.id] = 'missing';
+                                });
+                                
+                                addedCount++;
+                            }
+                        }
+                    }
+                    
+                    saveData();
+                    renderTable();
+                    alert(`成功导入 ${addedCount} 名学生`);
+                    
+                    // 重置文件输入，允许重复选择同一文件
+                    document.getElementById('importExcel').value = '';
+                } catch (error) {
+                    alert('导入失败，请确保文件格式正确');
+                    console.error(error);
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+        
+        // 重置学生名单（保留功课，清空学生）
+        function resetStudents() {
+            if (students.length === 0) {
+                alert('学生名单已为空');
+                return;
+            }
+            
+            if (confirm('确定要清空所有学生名单吗？功课信息将保留。')) {
+                students = [];
+                status = {}; // 清空所有状态记录，因为学生都没了
+                saveData();
+                renderTable();
+            }
+        }
+        
+        // 重置功课（保留学生，清空功课）
+        function resetHomeworks() {
+            if (homeworks.length === 0) {
+                alert('功课列表已为空');
+                return;
+            }
+            
+            if (confirm('确定要清空所有功课吗？学生信息将保留。')) {
+                homeworks = [];
+                status = {}; // 清空所有状态记录，因为功课都没了
+                saveData();
+                renderTable();
+            }
+        }
+        
+        // 重置全部数据
+        function resetAllData() {
+            if (students.length === 0 && homeworks.length === 0) {
+                alert('数据已为空');
+                return;
+            }
+            
+            if (confirm('确定要清空所有数据吗？包括学生、功课和所有状态记录，此操作不可恢复！')) {
+                students = [];
+                homeworks = [];
+                status = {};
+                saveData();
+                renderTable();
+            }
+        }
+        
+        // 渲染表格
+        function renderTable() {
+            const tableBody = document.getElementById('tableBody');
+            const thead = document.querySelector('thead tr');
+            
+            // 清空表头，保留前两列
+            while (thead.children.length > 2) {
+                thead.removeChild(thead.lastChild);
+            }
+            
+            // 添加功课表头
+            homeworks.forEach(hw => {
+                const th = document.createElement('th');
+                th.className = 'px-4 py-3 text-left';
+                th.innerHTML = `
+                    <div class="flex items-center justify-between">
+                        <span>${hw.name}</span>
+                        <button class="delete-btn" onclick="deleteHomework('${hw.id}')">
+                            <i class="fa fa-trash-o"></i>
+                        </button>
+                    </div>
+                `;
+                thead.appendChild(th);
+            });
+            
+            // 处理无学生情况
+            if (students.length === 0) {
+                const colSpan = homeworks.length > 0 ? homeworks.length + 2 : 2;
+                tableBody.innerHTML = `
+                    <tr>
+                        <td colspan="${colSpan}" class="px-4 py-8 text-center text-gray-500">
+                            请添加学生开始追踪
+                        </td>
+                    </tr>
+                `;
+                return;
+            }
+            
+            // 渲染学生行
+            let html = '';
+            students.forEach((student, index) => {
+                html += '<tr class="border-t">';
+                html += `<td class="px-4 py-3">${index + 1}</td>`;
+                html += `
+                    <td class="px-4 py-3">
+                        <div class="flex items-center">
+                            <span>${student.name}</span>
+                            <button class="delete-btn ml-2" onclick="deleteStudent('${student.id}')">
+                                <i class="fa fa-trash-o"></i>
+                            </button>
+                        </div>
+                    </td>
+                `;
+                
+                // 渲染每个功课的状态
+                homeworks.forEach(hw => {
+                    const currentStatus = status[hw.id]?.[student.id] || 'missing';
+                    let classStr = '';
+                    let text = '';
+                    
+                    switch (currentStatus) {
+                        case 'completed':
+                            classStr = 'bg-success/20 text-success';
+                            text = '已完成';
+                            break;
+                        case 'revision':
+                            classStr = 'bg-warning/20 text-warning';
+                            text = '需订正';
+                            break;
+                        default:
+                            classStr = 'bg-danger/20 text-danger';
+                            text = '未交';
+                    }
+                    
+                    html += `
+                        <td class="px-4 py-3">
+                            <div class="status-cell ${classStr}" 
+                                 onclick="updateStatus('${hw.id}', '${student.id}')">
+                                ${text}
+                            </div>
+                        </td>
+                    `;
+                });
+                
+                html += '</tr>';
+            });
+            
+            tableBody.innerHTML = html;
+        }
+        
+        // 更新统计
+        function updateStats() {
+            let completed = 0;
+            let revision = 0;
+            let missing = 0;
+            
+            homeworks.forEach(hw => {
+                students.forEach(s => {
+                    const sStatus = status[hw.id]?.[s.id] || 'missing';
+                    if (sStatus === 'completed') completed++;
+                    else if (sStatus === 'revision') revision++;
+                    else missing++;
+                });
+            });
+            
+            document.getElementById('completedCount').textContent = completed;
+            document.getElementById('revisionCount').textContent = revision;
+            document.getElementById('missingCount').textContent = missing;
+        }
+        
+        // 页面加载完成后初始化
+        window.onload = init;
+    </script>
+</body>
+</html>
+    
